@@ -75,7 +75,8 @@ eq(core.sidecar_lang("Movie", "Movie.srt"), "", "sidecar none")
 local probe = "index=2|codec_name=subrip|tag:language=eng|tag:title=Signs & Songs\n" ..
   "codec_name=hdmv_pgs_subtitle|tag:language=jpn\n" ..
   "codec_name=ass|tag:language=chi\n"
-local pt = core.parse_probe(probe)
+local pt, images = core.parse_probe(probe)
+eq(images, 1, "probe counts bitmap")
 eq(#pt, 2, "probe skips bitmap")
 eq(pt[1].title, "Signs & Songs", "probe title")
 eq(pt[2].order, 2, "probe keeps the ffmpeg stream ordinal")

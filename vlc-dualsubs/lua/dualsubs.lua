@@ -396,8 +396,9 @@ function core.sidecar_lang(video_base, file)
 end
 
 -- ffprobe "compact" lines: index=2|codec_name=subrip|tag:language=eng|tag:title=Full
+-- Also returns how many tracks were skipped for being images, not text.
 function core.parse_probe(output)
-  local tracks, n = {}, 0
+  local tracks, n, images = {}, 0, 0
   for line in (output:gsub("\r", "") .. "\n"):gmatch("(.-)\n") do
     if line:find("codec_name=", 1, true) then
       local t = { order = n, lang = "", title = "" }
@@ -407,13 +408,15 @@ function core.parse_probe(output)
         elseif k == "tag:title" then t.title = v end
       end
       n = n + 1
-      if not bitmap_codecs[t.codec or ""] then
+      if bitmap_codecs[t.codec or ""] then
+        images = images + 1
+      else
         t.kind = "embedded"
         tracks[#tracks + 1] = t
       end
     end
   end
-  return tracks
+  return tracks, images
 end
 
 -- Labels: language code, with the stream number added when a language repeats.
@@ -753,8 +756,15 @@ end
 -- Tracks
 ----------------------------------------------------------------------------
 
+-- The status box is an HTML widget because its text can be selected and copied.
+local function as_html(text)
+  local entity = { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;" }
+  return (text:gsub("[&<>]", entity):gsub("
+", "<br>"))
+end
+
 local function set_status(text)
-  if widgets.status then widgets.status:set_text(text) end
+  if widgets.status then widgets.status:set_text(as_html(text)) end
   if dlg then dlg:update() end
 end
 
@@ -867,8 +877,13 @@ local function scan()
   diag[#diag + 1] = #tracks .. " sidecar file(s)"
   local out = probe()
   if out then
-    diag[#diag + 1] = "ffprobe: " .. out:sub(1, 80):gsub("%s+", " ")
-    for _, t in ipairs(core.parse_probe(out)) do
+    diag[#diag + 1] = "ffprobe: " .. out:sub(1, 500):gsub("%s+", " ")
+    local embedded, images = core.parse_probe(out)
+    if images > 0 then
+      table.insert(diag, 1, images .. " embedded track(s) are images (DVD/Blu-ray style), which cannot be merged. "
+        .. "Put text subtitles (.srt/.ass) named like the video beside it.")
+    end
+    for _, t in ipairs(embedded) do
       t.sub_index = t.order -- ffmpeg's -map 0:s:N counts embedded tracks only
       t.order = #tracks
       tracks[#tracks + 1] = t
@@ -1013,7 +1028,9 @@ local function fill_tracks()
   fill(widgets.top, ti, cfg.top_off)
   fill(widgets.bottom, bi, cfg.bottom_off)
   if #tracks == 0 then
-    set_status(media and ("Nothing found. " .. table.concat(diag, " | "))
+    set_status(media and ("Nothing found.
+" .. table.concat(diag, "
+"))
       or "Play a local video first (a local file), then press Rescan.")
   else
     set_status(#tracks .. " subtitle tracks found.")
@@ -1080,7 +1097,7 @@ local function activate_body()
   dlg:add_button("Apply", apply, 1, 8, 3, 1)
   widgets.auto = dlg:add_check_box("Auto-apply", cfg.auto, 4, 8, 1, 1)
   dlg:add_button("Refresh", rescan, 5, 8, 1, 1) -- rescan
-  widgets.status = dlg:add_label("", 1, 9, 5, 1)
+  widgets.status = dlg:add_html("", 1, 9, 5, 1)
   rescan()
   -- opened while a video is already playing: input_changed will not fire for it
   if cfg.auto and #tracks > 0 then apply() end
@@ -1093,7 +1110,7 @@ function activate()
   if not ok then
     vlc.msg.err("dualsubs activate failed: " .. tostring(err))
     if not dlg then dlg = vlc.dialog("Dual subtitles") end
-    dlg:add_label("Error: " .. tostring(err):sub(1, 300), 1, 1, 1, 1)
+    dlg:add_html(as_html("Error: " .. tostring(err)), 1, 1, 1, 1)
   end
 end
 

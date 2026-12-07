@@ -5,6 +5,18 @@ import { browser, LOG, cfg } from './state.js';
 import { detectLang, getActiveLearnLang } from './detect-lang.js';
 export { detectLang, getActiveLearnLang };
 
+// ── Dictionary loading ─────────────────────────────────────────────────────
+/** @param {string} path gzipped JSON bundled with the extension */
+async function fetchGzJson(path) {
+  const url = browser.runtime.getURL(path);
+  // Firefox: DecompressionStream rejects data from the content script's own fetch,
+  // so use the page's fetch there. `content` does not exist in Chrome.
+  const page = /** @type {any} */ (globalThis).content;
+  const resp = await (page ? page.fetch(url) : fetch(url));
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  return new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).json();
+}
+
 // ── Chinese dictionary ─────────────────────────────────────────────────────
 /** @type {Record<string, [string, string]> | null} */
 let hpfDict = null;
@@ -16,9 +28,7 @@ export async function loadDict() {
   if (hpfDict || dictLoading) return;
   dictLoading = true;
   try {
-    const resp = await fetch(browser.runtime.getURL('vendor/cedict.json.gz'));
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    hpfDict = await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).json();
+    hpfDict = await fetchGzJson('vendor/cedict.json.gz');
     LOG('dict loaded:', Object.keys(hpfDict).length, 'entries');
   } catch (e) {
     LOG('dict load failed:', e);
@@ -93,9 +103,7 @@ export async function loadJaDict() {
   if (jaDict || jaDictLoading) return;
   jaDictLoading = true;
   try {
-    const resp = await fetch(browser.runtime.getURL('vendor/ja-dict.json.gz'));
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    jaDict = await new Response(resp.body.pipeThrough(new DecompressionStream('gzip'))).json();
+    jaDict = await fetchGzJson('vendor/ja-dict.json.gz');
     // Build reverse reading index: hiragana → entry, for when kuromoji returns
     // kana basic_form (e.g. ほう for 方). Kanji-keyed entries win over kana-keyed
     // entries since they're more specific (方 beats 報 for reading ほう).
